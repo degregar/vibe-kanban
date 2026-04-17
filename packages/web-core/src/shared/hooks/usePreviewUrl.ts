@@ -8,11 +8,14 @@ export interface PreviewUrlInfo {
 }
 
 const urlPatterns = [
-  // Full URL pattern (e.g., http://localhost:3000, https://127.0.0.1:8080)
-  /(https?:\/\/(?:\[[0-9a-f:]+\]|localhost|127\.0\.0\.1|0\.0\.0\.0|\d{1,3}(?:\.\d{1,3}){3})(?::\d{2,5})?(?:\/\S*)?)/i,
+  // Full URL pattern (e.g., http://localhost:3000, https://127.0.0.1:8080).
+  // [KORA PATCH] Accept dotted hostnames too so remote-host setups can report a
+  // public preview URL (e.g. https://foo.vk.kukla.tech) via Dev Server Script logs.
+  /(https?:\/\/(?:\[[0-9a-f:]+\]|localhost|127\.0\.0\.1|0\.0\.0\.0|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9][-a-z0-9]*(?:\.[a-z0-9][-a-z0-9]*)+)(?::\d{2,5})?(?:\/\S*)?)/i,
   // Host:port pattern (e.g., localhost:3000, 0.0.0.0:8080)
   /((?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\]|(?:\d{1,3}\.){3}\d{1,3})):(\d{2,5})/gi,
 ];
+
 const LOG_SCAN_BUFFER_LIMIT = 16 * 1024;
 
 const LOOPBACK_HOSTS = new Set([
@@ -71,10 +74,11 @@ const isBetterPreviewUrlCandidate = (
 
   const candidateIsLocal = isLocalPreviewUrl(candidate.url);
   const currentIsLocal = isLocalPreviewUrl(current.url);
-  if (candidateIsLocal && !currentIsLocal) {
+  // [KORA PATCH] Prefer PUBLIC URL over localhost — remote-host setups echo public URL.
+  if (!candidateIsLocal && currentIsLocal) {
     return true;
   }
-  if (!candidateIsLocal && currentIsLocal) {
+  if (candidateIsLocal && !currentIsLocal) {
     return false;
   }
 
