@@ -1,20 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  DataWithScrollModifier,
-  ScrollModifier,
-  VirtuosoMessageList,
-  VirtuosoMessageListLicense,
-  VirtuosoMessageListMethods,
-  VirtuosoMessageListProps,
-} from '@virtuoso.dev/message-list';
+import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { WarningCircleIcon } from '@phosphor-icons/react/dist/ssr';
 import RawLogText from '@/shared/components/RawLogText';
-import {
-  INITIAL_TOP_ITEM,
-  InitialDataScrollModifier,
-  ScrollToBottomModifier as ScrollToLastItem,
-} from '@/shared/lib/virtuoso-modifiers';
 import type { PatchType } from 'shared/types';
 
 export type LogEntry = Extract<
@@ -30,39 +18,6 @@ export interface VirtualizedProcessLogsProps {
   currentMatchIndex: number;
 }
 
-type LogEntryWithKey = LogEntry & { key: string; originalIndex: number };
-
-interface SearchContext {
-  searchQuery: string;
-  matchIndices: number[];
-  currentMatchIndex: number;
-}
-
-const computeItemKey: VirtuosoMessageListProps<
-  LogEntryWithKey,
-  SearchContext
->['computeItemKey'] = ({ data }) => data.key;
-
-const ItemContent: VirtuosoMessageListProps<
-  LogEntryWithKey,
-  SearchContext
->['ItemContent'] = ({ data, context }) => {
-  const isMatch = context.matchIndices.includes(data.originalIndex);
-  const isCurrentMatch =
-    context.matchIndices[context.currentMatchIndex] === data.originalIndex;
-
-  return (
-    <RawLogText
-      content={data.content}
-      channel={data.type === 'STDERR' ? 'stderr' : 'stdout'}
-      className="text-sm px-4 py-1"
-      linkifyUrls
-      searchQuery={isMatch ? context.searchQuery : undefined}
-      isCurrentMatch={isCurrentMatch}
-    />
-  );
-};
-
 export function VirtualizedProcessLogs({
   logs,
   error,
@@ -71,47 +26,23 @@ export function VirtualizedProcessLogs({
   currentMatchIndex,
 }: VirtualizedProcessLogsProps) {
   const { t } = useTranslation('tasks');
-  const [channelData, setChannelData] =
-    useState<DataWithScrollModifier<LogEntryWithKey> | null>(null);
-  const messageListRef = useRef<VirtuosoMessageListMethods<
-    LogEntryWithKey,
-    SearchContext
-  > | null>(null);
-  const hasInitializedRef = useRef(false);
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const didInitScroll = useRef(false);
   const prevCurrentMatchRef = useRef<number | undefined>(undefined);
-  const isAtBottomRef = useRef(true);
 
   useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      const logsWithKeys: LogEntryWithKey[] = logs.map((entry, index) => ({
-        ...entry,
-        key: `log-${index}`,
-        originalIndex: index,
-      }));
+    if (!didInitScroll.current && logs.length > 0) {
+      didInitScroll.current = true;
+      requestAnimationFrame(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: logs.length - 1,
+          align: 'end',
+        });
+      });
+    }
+  }, [logs.length]);
 
-      // Use InitialDataScrollModifier (with purgeItemSizes) only on the
-      // very first data load. For all subsequent updates, use ScrollToLastItem
-      // which always jumps to the end — unlike auto-scroll-to-bottom which
-      // only follows if the viewport is already at the bottom.
-      let scrollModifier: ScrollModifier | null = null;
-      if (!hasInitializedRef.current && logs.length > 0) {
-        hasInitializedRef.current = true;
-        scrollModifier = InitialDataScrollModifier;
-      } else if (isAtBottomRef.current) {
-        scrollModifier = ScrollToLastItem;
-      }
-
-      if (scrollModifier) {
-        setChannelData({ data: logsWithKeys, scrollModifier });
-      } else {
-        setChannelData({ data: logsWithKeys });
-      }
-    }, 100);
-
-    return () => clearTimeout(timeoutId);
-  }, [logs]);
-
-  // Scroll to current match when it changes
   useEffect(() => {
     if (
       matchIndices.length > 0 &&
@@ -119,7 +50,7 @@ export function VirtualizedProcessLogs({
       currentMatchIndex !== prevCurrentMatchRef.current
     ) {
       const logIndex = matchIndices[currentMatchIndex];
-      messageListRef.current?.scrollToItem({
+      virtuosoRef.current?.scrollToIndex({
         index: logIndex,
         align: 'center',
         behavior: 'smooth',
@@ -127,16 +58,6 @@ export function VirtualizedProcessLogs({
       prevCurrentMatchRef.current = currentMatchIndex;
     }
   }, [currentMatchIndex, matchIndices]);
-
-  if (logs.length === 0 && !error) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <p className="text-center text-muted-foreground text-sm">
-          {t('processes.noLogsAvailable')}
-        </p>
-      </div>
-    );
-  }
 
   if (error && logs.length === 0) {
     return (
@@ -149,30 +70,41 @@ export function VirtualizedProcessLogs({
     );
   }
 
-  const context: SearchContext = {
-    searchQuery,
-    matchIndices,
-    currentMatchIndex,
-  };
+  if (logs.length === 0 && !error) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <p className="text-center text-muted-foreground text-sm">
+          {t('processes.noLogsAvailable')}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="virtuoso-license-wrapper h-full overflow-hidden">
-      <VirtuosoMessageListLicense
-        licenseKey={import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY}
-      >
-        <VirtuosoMessageList<LogEntryWithKey, SearchContext>
-          ref={messageListRef}
-          className="h-full"
-          data={channelData}
-          context={context}
-          initialLocation={INITIAL_TOP_ITEM}
-          onScroll={(location) => {
-            isAtBottomRef.current = location.isAtBottom;
-          }}
-          computeItemKey={computeItemKey}
-          ItemContent={ItemContent}
-        />
-      </VirtuosoMessageListLicense>
+    <div className="h-full overflow-hidden">
+      <Virtuoso<LogEntry>
+        ref={virtuosoRef}
+        className="h-full"
+        data={logs}
+        itemContent={(index, entry) => {
+          const isMatch = matchIndices.includes(index);
+          const isCurrentMatch =
+            matchIndices[currentMatchIndex] === index;
+          return (
+            <RawLogText
+              content={entry.content}
+              channel={entry.type === 'STDERR' ? 'stderr' : 'stdout'}
+              className="text-sm px-4 py-1"
+              linkifyUrls
+              searchQuery={isMatch ? searchQuery : undefined}
+              isCurrentMatch={isCurrentMatch}
+            />
+          );
+        }}
+        atBottomStateChange={setAtBottom}
+        followOutput={atBottom ? 'smooth' : false}
+        increaseViewportBy={{ top: 0, bottom: 600 }}
+      />
     </div>
   );
 }
